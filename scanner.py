@@ -436,6 +436,7 @@ def print_result(ad, result, category, profit):
 def main():
     print("KUFAЯ PROFIT — NANO GPT")
     print("Поиск самых новых объявлений...")
+    print("ИСПОЛЬЗУЕМЫЙ API:", API_URL)
 
     ads = get_all_ads()
     seen = load_seen()
