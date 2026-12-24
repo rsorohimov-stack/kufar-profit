@@ -1,6 +1,6 @@
 
 import requests
-import json
+import time
 
 API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
 
@@ -19,31 +19,145 @@ HEADERS = {
     "Referer": "https://www.kufar.by/"
 }
 
-response = requests.get(
-    API_URL,
-    params=PARAMS,
-    headers=HEADERS,
-    timeout=30
-)
+MIN_PRICE = 10
+MAX_PRICE = 300
+MAX_PAGES = 10
 
-print("HTTP:", response.status_code)
-response.raise_for_status()
+EXCHANGE_WORDS = [
+    "обмен", "обменяю", "меняю"
+]
 
-data = response.json()
 
-print("\n=== КЛЮЧИ ОТВЕТА ===")
-print(list(data.keys()))
+def get_param(ad, name):
+    for item in ad.get("ad_parameters", []):
+        if item.get("p") == name:
+            return item.get("vl") or item.get("v")
+    return None
 
-print("\n=== ДАННЫЕ ПАГИНАЦИИ ===")
 
-for key, value in data.items():
-    if key != "ads":
-        print(f"\n{key}:")
-        print(json.dumps(value, ensure_ascii=False, indent=2)[:5000])
+def has_exchange_in_title(title):
+    title = title.lower()
+    return any(word in title for word in EXCHANGE_WORDS)
 
-ads = data.get("ads", [])
-print("\nОбъявлений:", len(ads))
 
-if ads:
-    print("Первое ID:", ads[0].get("ad_id"))
-    print("Последнее ID:", ads[-1].get("ad_id"))
+def get_all_ads():
+    all_ads = []
+    seen_ids = set()
+    cursor = None
+    total = 0
+
+    for page_number in range(1, MAX_PAGES + 1):
+        params = PARAMS.copy()
+
+        if cursor:
+            params["cursor"] = cursor
+
+        print(f"\nЗагружаем страницу {page_number}...")
+
+        response = requests.get(
+            API_URL,
+            params=params,
+            headers=HEADERS,
+            timeout=30
+        )
+
+        print("HTTP:", response.status_code)
+        response.raise_for_status()
+
+        data = response.json()
+
+        if page_number == 1:
+            total = data.get("total", 0)
+            print("Всего объявлений на Kufar:", total)
+
+        ads = data.get("ads", [])
+        print("Получено:", len(ads))
+
+        for ad in ads:
+            ad_id = ad.get("ad_id")
+
+            if ad_id not in seen_ids:
+                seen_ids.add(ad_id)
+                all_ads.append(ad)
+
+        cursor = None
+
+        for page in data.get("pagination", {}).get("pages", []):
+            if page.get("label") == "next":
+                cursor = page.get("token")
+                break
+
+        if not cursor:
+            break
+
+        time.sleep(1)
+
+    print("\nВсего загружено уникальных объявлений:", len(all_ads))
+    return all_ads, total
+
+
+def main():
+    print("KUFAЯ PROFIT")
+    print("Проверка Kufar...")
+
+    try:
+        ads, total = get_all_ads()
+
+        accepted = []
+        rejected = []
+
+        for ad in ads:
+            title = ad.get("subject") or "Без названия"
+            ad_id = ad.get("ad_id")
+
+            link = ad.get("ad_link") or (
+                "https://www.kufar.by/item/" + str(ad_id)
+            )
+
+            try:
+                price = float(ad.get("price_byn"))
+            except (TypeError, ValueError):
+                rejected.append((title, "Некорректная цена"))
+                continue
+
+            if price < MIN_PRICE or price > MAX_PRICE:
+                rejected.append((title, "Цена вне диапазона"))
+                continue
+
+            remuneration = get_param(ad, "remuneration_type")
+
+            if remuneration is not None and str(remuneration) != "1":
+                rejected.append((title, "Не обычная цена"))
+                continue
+
+            if has_exchange_in_title(title):
+                rejected.append((title, "Обмен указан в заголовке"))
+                continue
+
+            accepted.append({
+                "title": title,
+                "price": price,
+                "condition": get_param(ad, "condition"),
+                "brand": get_param(ad, "phones_brand"),
+                "model": get_param(ad, "phones_model"),
+                "link": link
+            })
+
+        print("\nИСКЛЮЧЕНО:", len(rejected))
+        print("ПОДХОДЯЩИХ ОБЪЯВЛЕНИЙ:", len(accepted))
+
+        for item in accepted:
+            print("\n" + item["title"])
+            print("Цена:", item["price"], "BYN")
+            print("Состояние:", item["condition"] or "Не указано")
+            print("Бренд:", item["brand"] or "Не указан")
+            print("Модель:", item["model"] or "Не указана")
+            print("Ссылка:", item["link"])
+
+    except Exception as error:
+        print("ОШИБКА СКАНЕРА:", error)
+        raise
+
+
+if __name__ == "__main__":
+    main()
