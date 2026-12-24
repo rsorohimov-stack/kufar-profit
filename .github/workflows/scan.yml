@@ -22,11 +22,20 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restore seen advertisements
+        uses: actions/cache@v4
+        with:
+          path: seen_ads.json
+          key: kufar-seen-${{ github.run_id }}
+          restore-keys: |
+            kufar-seen-
+
       - name: Install dependencies
-        run: pip install requests
+        run: pip install requests beautifulsoup4
 
       - name: Run Kufar scanner
         env:
           NANOGPT_API_KEY: ${{ secrets.NANOGPT_API_KEY }}
         run: python scanner.py
+
 
