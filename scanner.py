@@ -1,9 +1,6 @@
 
 import requests
-import json
 import re
-import html
-from concurrent.futures import ThreadPoolExecutor
 
 API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
 
@@ -22,105 +19,113 @@ HEADERS = {
     "Referer": "https://www.kufar.by/"
 }
 
+MIN_PRICE = 10
+MAX_PRICE = 300
+
+EXCHANGE_WORDS = [
+    "обмен", "обменяю", "меняю",
+    "обмен на", "обмен интересует"
+]
+
 def get_param(ad, name):
-    for p in ad.get("ad_parameters", []):
-        if p.get("p") == name:
-            return p.get("vl")
+    for item in ad.get("ad_parameters", []):
+        if item.get("p") == name:
+            return item.get("v")
     return None
 
-def get_description(ad):
-    url = ad.get("ad_link")
-    if not url:
-        return ""
+def has_exchange(title, ad):
+    possible = get_param(ad, "possible_exchange")
 
-    try:
-        r = requests.get(url, headers=HEADERS, timeout=20)
-        r.raise_for_status()
+    if possible is True or str(possible).lower() in ("true", "да", "1"):
+        return True, "Возможен обмен по параметрам Kufar"
 
-        match = re.search(
-            r'<script id="__NEXT_DATA__"[^>]*>(.+?)</script>',
-            r.text,
-            re.DOTALL
-        )
+    title_lower = title.lower()
 
-        if not match:
-            return ""
+    for word in EXCHANGE_WORDS:
+        if word in title_lower:
+            return True, "Обмен указан в заголовке"
 
-        data = json.loads(match.group(1))
-
-        body = (
-            data.get("props", {})
-            .get("initialState", {})
-            .get("adView", {})
-            .get("data", {})
-        )
-
-        description = body.get("body") or body.get("description") or ""
-
-        if not isinstance(description, str):
-            return ""
-
-        description = re.sub(r"<[^>]+>", " ", description)
-        description = html.unescape(description)
-        return " ".join(description.split())
-
-    except Exception as e:
-        print("Ошибка описания:", ad.get("ad_id"), e)
-        return ""
+    return False, ""
 
 def main():
+    print("KUFAЯ PROFIT")
     print("Проверка Kufar...")
 
-    response = requests.get(
-        API_URL,
-        params=PARAMS,
-        headers=HEADERS,
-        timeout=30
-    )
+    try:
+        response = requests.get(
+            API_URL,
+            params=PARAMS,
+            headers=HEADERS,
+            timeout=30
+        )
 
-    print("HTTP:", response.status_code)
-    response.raise_for_status()
+        print("HTTP:", response.status_code)
+        response.raise_for_status()
 
-    ads = response.json().get("ads", [])
-    print("Найдено объявлений:", len(ads))
+        ads = response.json().get("ads", [])
 
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        descriptions = list(executor.map(get_description, ads))
+        print("Получено объявлений:", len(ads))
 
-    good = []
-    rejected = []
+        accepted = []
+        rejected = []
 
-    for ad, description in zip(ads, descriptions):
-        title = ad.get("subject", "Без названия")
-        price = ad.get("price_byn")
-        exchange = ad.get("possible_exchange", False)
+        for ad in ads:
+            title = ad.get("subject", "Без названия")
+            ad_id = ad.get("ad_id")
+            link = ad.get("ad_link") or (
+                "https://www.kufar.by/item/" + str(ad_id)
+            )
 
-        if exchange is False:
-            exchange = get_param(ad, "possible_exchange") == "Да"
+            try:
+                price = float(ad.get("price_byn"))
+            except (TypeError, ValueError):
+                rejected.append((title, "Некорректная цена"))
+                continue
 
-        text = (title + " " + description).lower()
+            if price < MIN_PRICE or price > MAX_PRICE:
+                rejected.append((title, "Цена вне диапазона"))
+                continue
 
-        if exchange or any(word in text for word in [
-            "обменяю", "обмен на", "только обмен",
-            "интересует обмен", "меняю на"
-        ]):
-            rejected.append(title)
-            continue
+            remuneration = get_param(ad, "remuneration_type")
+            if remuneration is not None and str(remuneration) != "1":
+                rejected.append((title, "Не обычная цена"))
+                continue
 
-        good.append((ad, description))
+            exchange, reason = has_exchange(title, ad)
 
-    print("\nИСКЛЮЧЕНО ОБМЕНОВ:", len(rejected))
-    for title in rejected:
-        print("-", title)
+            if exchange:
+                rejected.append((title, reason))
+                continue
 
-    print("\nОСТАЛИСЬ ОБЪЯВЛЕНИЯ:", len(good))
+            condition = get_param(ad, "condition")
+            brand = get_param(ad, "phones_brand")
+            model = get_param(ad, "phones_model")
 
-    for ad, description in good:
-        print("\n" + str(ad.get("subject")))
-        print("Цена BYN:", ad.get("price_byn"))
-        print("Состояние:", get_param(ad, "condition"))
-        print("Описание:", description or "Не удалось получить")
-        print("Ссылка:", ad.get("ad_link"))
+            accepted.append({
+                "title": title,
+                "price": price,
+                "condition": condition,
+                "brand": brand,
+                "model": model,
+                "link": link
+            })
+
+        print("\nИСКЛЮЧЕНО:", len(rejected))
+
+        for title, reason in rejected:
+            print("-", title, "|", reason)
+
+        print("\nПОДХОДЯЩИЕ ОБЪЯВЛЕНИЯ:", len(accepted))
+
+        for item in accepted:
+            print("\n" + item["title"])
+            print("Цена:", item["price"], "BYN")
+            print("Состояние:", item["condition"] or "Не указано")
+            print("Ссылка:", item["link"])
+
+    except Exception as error:
+        print("ОШИБКА СКАНЕРА:", error)
+        raise
 
 if __name__ == "__main__":
     main()
