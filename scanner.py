@@ -1,8 +1,7 @@
 
-
-            
 import requests
 import time
+from collections import Counter
 
 API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
 
@@ -15,7 +14,6 @@ PARAMS = {
     "lang": "ru"
 }
 
-
 HEADERS = {
     "User-Agent": "Mozilla/5.0",
     "Accept": "application/json",
@@ -27,7 +25,9 @@ MAX_PRICE = 300
 MAX_PAGES = 10
 
 EXCHANGE_WORDS = [
-    "обмен", "обменяю", "меняю"
+    "обмен",
+    "обменяю",
+    "меняю"
 ]
 
 
@@ -42,6 +42,7 @@ def has_exchange_in_title(title):
     title = title.lower()
     return any(word in title for word in EXCHANGE_WORDS)
 
+
 def check_ad_description(ad):
     link = ad.get("ad_link")
 
@@ -55,7 +56,7 @@ def check_ad_description(ad):
             timeout=15
         )
 
-        print("Проверка описания:", response.status_code, link)
+        print("Проверка описания:", response.status_code)
 
         if response.status_code == 429:
             return "Kufar ограничил запросы"
@@ -75,7 +76,8 @@ def get_all_ads():
     for page_number in range(1, MAX_PAGES + 1):
         params = PARAMS.copy()
 
-        if cursor:rsor"] = cursor
+        if cursor:
+            params["cursor"] = cursor
 
         print(f"\nЗагружаем страницу {page_number}...")
 
@@ -118,6 +120,7 @@ def get_all_ads():
         time.sleep(1)
 
     print("\nВсего загружено уникальных объявлений:", len(all_ads))
+
     return all_ads, total
 
 
@@ -125,11 +128,11 @@ def main():
     print("KUFAЯ PROFIT")
     print("Проверка Kufar...")
 
-    
     try:
         ads, total = get_all_ads()
 
         print("\n=== ПРОВЕРКА НОВИЗНЫ ОБЪЯВЛЕНИЙ ===")
+
         for ad in ads[:10]:
             print(
                 ad.get("list_time"),
@@ -139,12 +142,6 @@ def main():
                 ad.get("subject")
             )
 
-        if ads:
-            print("\n=== ТЕСТ ОПИСАНИЯ ОДНОГО ОБЪЯВЛЕНИЯ ===")
-            result = check_ad_description(ads[0])
-            print("Результат:", result)
-
-            
         if ads:
             print("\n=== ТЕСТ ОПИСАНИЯ ОДНОГО ОБЪЯВЛЕНИЯ ===")
             result = check_ad_description(ads[0])
@@ -187,15 +184,17 @@ def main():
                 "condition": get_param(ad, "condition"),
                 "brand": get_param(ad, "phones_brand"),
                 "model": get_param(ad, "phones_model"),
+                "list_time": ad.get("list_time"),
                 "link": link
             })
 
         print("\nИСКЛЮЧЕНО:", len(rejected))
 
-        from collections import Counter
-
         print("\nПРИЧИНЫ ИСКЛЮЧЕНИЯ:")
-        reasons = Counter(reason for title, reason in rejected)
+
+        reasons = Counter(
+            reason for title, reason in rejected
+        )
 
         for reason, count in reasons.items():
             print(reason, ":", count)
@@ -213,6 +212,7 @@ def main():
             print("Состояние:", item["condition"] or "Не указано")
             print("Бренд:", item["brand"] or "Не указан")
             print("Модель:", item["model"] or "Не указана")
+            print("Дата публикации:", item["list_time"])
             print("Ссылка:", item["link"])
 
     except Exception as error:
