@@ -39,6 +39,29 @@ def has_exchange_in_title(title):
     title = title.lower()
     return any(word in title for word in EXCHANGE_WORDS)
 
+def check_ad_description(ad):
+    link = ad.get("ad_link")
+
+    if not link:
+        return "Ссылка отсутствует"
+
+    try:
+        response = requests.get(
+            link,
+            headers=HEADERS,
+            timeout=15
+        )
+
+        print("Проверка описания:", response.status_code, link)
+
+        if response.status_code == 429:
+            return "Kufar ограничил запросы"
+
+        return "HTTP " + str(response.status_code)
+
+    except requests.RequestException as error:
+        return "Ошибка: " + str(error)
+
 
 def get_all_ads():
     all_ads = []
@@ -102,6 +125,11 @@ def main():
 
     try:
         ads, total = get_all_ads()
+
+        if ads:
+            print("\n=== ТЕСТ ОПИСАНИЯ ОДНОГО ОБЪЯВЛЕНИЯ ===")
+            result = check_ad_description(ads[0])
+            print("Результат:", result)
 
         accepted = []
         rejected = []
