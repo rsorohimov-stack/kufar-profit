@@ -1,8 +1,7 @@
 
 import requests
-import json
 
-API_URL = "https://api.kufar.by/search-api/v2/search/rendered-paginated"
+API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
 
 PARAMS = {
     "cat": "17010",
@@ -14,11 +13,13 @@ PARAMS = {
 }
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0"
+    "User-Agent": "Mozilla/5.0",
+    "Accept": "application/json",
+    "Referer": "https://www.kufar.by/"
 }
 
 def main():
-    print("Проверяю подключение к Kufar...")
+    print("Проверка Kufar...")
 
     try:
         response = requests.get(
@@ -34,20 +35,24 @@ def main():
         data = response.json()
         ads = data.get("ads", [])
 
-        print("Получено объявлений:", len(ads))
+        print("Найдено объявлений:", len(ads))
 
         for ad in ads:
             title = ad.get("subject", "Без названия")
-            price = ad.get("price_byn", "Цена не указана")
+            price = ad.get("price_byn", "Не указана")
             ad_id = ad.get("ad_id")
 
-            print("\nТелефон:", title)
-            print("Цена:", price, "BYN")
+            print("\n" + title)
+            print("Цена:", price)
+
             if ad_id:
-                print("Ссылка: https://www.kufar.by/item/" + str(ad_id))
+                print(
+                    "https://www.kufar.by/item/"
+                    + str(ad_id)
+                )
 
     except Exception as error:
-        print("Ошибка подключения:", error)
+        print("Ошибка:", error)
 
 if __name__ == "__main__":
     main()
