@@ -5,6 +5,7 @@ import json
 import time
 import requests
 
+from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 
 # ================= НАСТРОЙКИ =================
@@ -19,6 +20,7 @@ MAX_PRICE = 300
 MAX_PAGES = 10
 MAX_AI_PER_RUN = 10
 MIN_PROFIT = 30
+MAX_AD_AGE_HOURS = 48
 
 SEEN_FILE = "seen_ads.json"
 
@@ -59,6 +61,29 @@ def get_ad_url(ad):
     return link
 
 
+# ================= ДАТА =================
+
+def get_date(ad):
+    return ad.get("list_time") or ""
+
+
+def get_datetime(ad):
+    value = get_date(ad)
+
+    try:
+        date = datetime.fromisoformat(
+            value.replace("Z", "+00:00")
+        )
+
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+
+        return date.astimezone(timezone.utc)
+
+    except (ValueError, TypeError):
+        return None
+
+
 # ================= ПАРАМЕТРЫ =================
 
 def get_param(ad, name, display=False):
@@ -67,11 +92,8 @@ def get_param(ad, name, display=False):
             if display:
                 return item.get("vl") or item.get("pl") or item.get("v")
             return item.get("v")
+
     return None
-
-
-def get_date(ad):
-    return ad.get("list_time") or ""
 
 
 # ================= ЗАГРУЗКА ОБЪЯВЛЕНИЙ =================
@@ -96,6 +118,7 @@ def get_all_ads():
                 headers=HEADERS,
                 timeout=30
             )
+
             response.raise_for_status()
             data = response.json()
 
@@ -125,9 +148,13 @@ def get_all_ads():
 
         time.sleep(1)
 
-    all_ads.sort(key=get_date, reverse=True)
+    all_ads.sort(
+        key=lambda ad: get_datetime(ad) or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True
+    )
 
     print("Всего объявлений:", len(all_ads))
+
     return all_ads
 
 
@@ -154,10 +181,13 @@ def get_description(ad):
 
         soup = BeautifulSoup(response.text, "html.parser")
 
-        description = soup.find(attrs={"itemprop": "description"})
+        description = soup.find(
+            attrs={"itemprop": "description"}
+        )
 
         if description:
             text = description.get_text(" ", strip=True)
+
             if text:
                 return text
 
@@ -175,14 +205,17 @@ def get_description(ad):
                 for obj in objects:
                     if isinstance(obj, dict):
                         text = obj.get("description")
+
                         if text:
                             return str(text)
 
             except (ValueError, TypeError):
                 continue
 
-        # Запасной вариант: метаописание
-        meta = soup.find("meta", attrs={"name": "description"})
+        meta = soup.find(
+            "meta",
+            attrs={"name": "description"}
+        )
 
         if meta and meta.get("content"):
             return meta["content"]
@@ -213,32 +246,30 @@ def analyze_with_ai(ad, description):
 Цена карточки: {card_price} BYN
 Описание продавца: {description}
 
-Внимательно определи:
+Определи:
 
 1. Продаёт ли продавец телефон или предлагает обмен?
-2. Какая реальная цена покупки?
-3. Совпадает ли цена в карточке с описанием?
-4. Какая точная модель и модификация телефона?
-5. Состояние, дефекты, износ аккумулятора, ремонт.
-6. Возможная цена перепродажи в Беларуси.
-7. Потенциальная разница между покупкой и перепродажей.
+2. Реальную цену покупки.
+3. Совпадает ли цена в карточке с описанием.
+4. Точную модель и модификацию.
+5. Состояние, дефекты, износ аккумулятора и ремонт.
+6. Возможную цену перепродажи в Беларуси.
+7. Потенциальную прибыль.
 
 ПРАВИЛА:
 
 - Обмен не является продажей.
 - "Цену предлагайте" не является подтверждённой ценой.
-- Продажа запчастей и партий неизвестных телефонов не подходит.
+- Запчасти и партии неизвестных телефонов не подходят.
 - Цена 1, 2, 3 или 0.99 BYN обычно является заглушкой.
 - Если цена в карточке и описании отличается, укажи mismatch.
 - Не придумывай модель, характеристики или цену.
-- Учитывай неисправности и стоимость возможного ремонта.
+- Учитывай неисправности и стоимость ремонта.
 - Не считай неисправный телефон полностью рабочим.
-- Не обещай гарантированную прибыль.
 - Оценивай перепродажу консервативно.
 - Если цена неизвестна, используй null.
-- Если модель неизвестна, не выдумывай цену перепродажи.
-- Не исключай потенциально интересные объявления только
-  потому, что продавец не указал цену.
+- Если модель неизвестна, не выдумывай цену.
+- Не исключай потенциально интересные объявления без цены.
 
 Верни только JSON:
 
@@ -334,7 +365,6 @@ def classify_ad(result):
     try:
         real_price = float(real_price)
         resale_price = float(resale_price)
-
         profit = resale_price - real_price
 
     except (TypeError, ValueError):
@@ -387,10 +417,8 @@ def print_result(ad, result, category, profit):
     print("Тип сделки:", result.get("transaction_type"))
     print("Реальная цена:", result.get("real_price_byn"))
     print("Проверка цены:", result.get("price_status"))
-
     print("Состояние:", result.get("condition_summary"))
     print("Неисправности:", result.get("defects"))
-
     print("Перепродажа:", result.get("resale_price_byn"), "BYN")
 
     if profit is not None:
@@ -400,9 +428,7 @@ def print_result(ad, result, category, profit):
 
     print("Уверенность:", result.get("confidence"))
     print("Причина:", result.get("reason"))
-
-    print("\nССЫЛКА НА ОБЪЯВЛЕНИЕ:")
-    print(url or "Ссылка отсутствует")
+    print("\nССЫЛКА:", url or "Ссылка отсутствует")
 
 
 # ================= ОСНОВНАЯ ПРОГРАММА =================
@@ -414,15 +440,46 @@ def main():
     ads = get_all_ads()
     seen = load_seen()
 
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=MAX_AD_AGE_HOURS)
+
+    print("\nТОП-15 ОБЪЯВЛЕНИЙ KUFAР:")
+
+    for ad in ads[:15]:
+        ad_id = str(ad.get("ad_id"))
+        date = get_datetime(ad)
+
+        status = (
+            "УЖЕ ПРОВЕРЕНО"
+            if ad_id in seen
+            else "НОВОЕ"
+        )
+
+        print(
+            get_date(ad),
+            "|",
+            status,
+            "|",
+            ad.get("subject")
+        )
+
+    recent_ads = []
+
+    for ad in ads:
+        date = get_datetime(ad)
+
+        if date and cutoff <= date <= now:
+            recent_ads.append(ad)
+
     new_ads = [
-        ad for ad in ads
+        ad for ad in recent_ads
         if str(ad.get("ad_id")) not in seen
     ]
 
-    print("Новых объявлений:", len(new_ads))
+    print("\nОбъявлений за последние 48 часов:", len(recent_ads))
+    print("Новых непроверенных:", len(new_ads))
 
     analyzed = 0
-
     good_count = 0
     prospective_count = 0
     rejected_count = 0
@@ -456,7 +513,6 @@ def main():
             continue
 
         print("Описание получено.")
-
         time.sleep(1)
 
         try:
@@ -484,7 +540,6 @@ def main():
             label = "ОТСЕЯНО"
 
         print_result(ad, result, label, profit)
-
         time.sleep(2)
 
     save_seen(seen)
