@@ -26,4 +26,7 @@ jobs:
         run: pip install requests
 
       - name: Run Kufar scanner
+        env:
+          NANOGPT_API_KEY: ${{ secrets.NANOGPT_API_KEY }}
         run: python scanner.py
+
