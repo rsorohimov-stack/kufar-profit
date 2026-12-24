@@ -19,7 +19,7 @@ API_KEY = os.getenv("NANOGPT_API_KEY")
 
 MAX_PRICE = 300
 MAX_PAGES = 10
-MAX_AI_PER_RUN = 5
+MAX_AI_PER_RUN = 10
 MIN_PROFIT = 30
 
 SEEN_FILE = "seen_ads.json"
