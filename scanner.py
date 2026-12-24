@@ -144,7 +144,21 @@ def main():
             })
 
         print("\nИСКЛЮЧЕНО:", len(rejected))
-        print("ПОДХОДЯЩИХ ОБЪЯВЛЕНИЙ:", len(accepted))
+
+        from collections import Counter
+
+        print("\nПРИЧИНЫ ИСКЛЮЧЕНИЯ:")
+        reasons = Counter(reason for title, reason in rejected)
+
+        for reason, count in reasons.items():
+            print(reason, ":", count)
+
+        print("\nПЕРВЫЕ 15 ИСКЛЮЧЁННЫХ:")
+
+        for title, reason in rejected[:15]:
+            print("-", title, "|", reason)
+
+        print("\nПОДХОДЯЩИХ ОБЪЯВЛЕНИЙ:", len(accepted))
 
         for item in accepted:
             print("\n" + item["title"])
