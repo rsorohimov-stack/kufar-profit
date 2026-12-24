@@ -1,9 +1,28 @@
-
-import requests
+ 
+import os
+import re
+import json
 import time
-from collections import Counter
+import requests
+
+from datetime import datetime
+from bs4 import BeautifulSoup
+
+# ================= НАСТРОЙКИ =================
 
 API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
+AI_URL = "https://api.nano-gpt.com/api/v1/chat/completions"
+
+AI_MODEL = "z-ai/glm-5.3"
+
+API_KEY = os.getenv("NANOGPT_API_KEY")
+
+MAX_PRICE = 300
+MAX_PAGES = 10
+MAX_AI_PER_RUN = 5
+MIN_PROFIT = 30
+
+SEEN_FILE = "seen_ads.json"
 
 PARAMS = {
     "cat": "17010",
@@ -11,7 +30,8 @@ PARAMS = {
     "cur": "BYN",
     "prc": "r:0,300",
     "size": "30",
-    "lang": "ru"
+    "lang": "ru",
+    "sort": "lst.d"
 }
 
 HEADERS = {
@@ -20,58 +40,28 @@ HEADERS = {
     "Referer": "https://www.kufar.by/"
 }
 
-MIN_PRICE = 10
-MAX_PRICE = 300
-MAX_PAGES = 10
 
-EXCHANGE_WORDS = [
-    "обмен",
-    "обменяю",
-    "меняю"
-]
+# ================= ПАРАМЕТРЫ ОБЪЯВЛЕНИЯ =================
 
-
-def get_param(ad, name):
+def get_param(ad, name, display=False):
     for item in ad.get("ad_parameters", []):
         if item.get("p") == name:
+            if display:
+                return item.get("vl") or item.get("pl") or item.get("v")
             return item.get("v")
     return None
 
 
-def has_exchange_in_title(title):
-    title = title.lower()
-    return any(word in title for word in EXCHANGE_WORDS)
+def get_date(ad):
+    return ad.get("list_time") or ""
 
 
-def check_ad_description(ad):
-    link = ad.get("ad_link")
-
-    if not link:
-        return "Ссылка отсутствует"
-
-    try:
-        response = requests.get(
-            link,
-            headers=HEADERS,
-            timeout=15
-        )
-
-        print("Проверка описания:", response.status_code)
-
-        if response.status_code == 429:
-            return "Kufar ограничил запросы"
-
-        return "HTTP " + str(response.status_code)
-
-    except requests.RequestException as error:
-        return "Ошибка: " + str(error)
-
+# ================= ЗАГРУЗКА ОБЪЯВЛЕНИЙ =================
 
 def get_all_ads():
     all_ads = []
     seen_ids = set()
     cursor = None
-    total = 0
 
     for page_number in range(1, MAX_PAGES + 1):
         params = PARAMS.copy()
@@ -79,7 +69,7 @@ def get_all_ads():
         if cursor:
             params["cursor"] = cursor
 
-        print(f"\nЗагружаем страницу {page_number}...")
+        print("Загружаем страницу:", page_number)
 
         response = requests.get(
             API_URL,
@@ -88,20 +78,13 @@ def get_all_ads():
             timeout=30
         )
 
-        print("HTTP:", response.status_code)
         response.raise_for_status()
-
         data = response.json()
 
-        if page_number == 1:
-            total = data.get("total", 0)
-            print("Всего объявлений на Kufar:", total)
+        print("Получено:", len(data.get("ads", [])))
 
-        ads = data.get("ads", [])
-        print("Получено:", len(ads))
-
-        for ad in ads:
-            ad_id = ad.get("ad_id")
+        for ad in data.get("ads", []):
+            ad_id = str(ad.get("ad_id"))
 
             if ad_id not in seen_ids:
                 seen_ids.add(ad_id)
@@ -119,105 +102,278 @@ def get_all_ads():
 
         time.sleep(1)
 
-    print("\nВсего загружено уникальных объявлений:", len(all_ads))
+    all_ads.sort(key=get_date, reverse=True)
 
-    return all_ads, total
+    print("Всего объявлений:", len(all_ads))
+    return all_ads
 
 
-def main():
-    print("KUFAЯ PROFIT")
-    print("Проверка Kufar...")
+# ================= ЧТЕНИЕ ОПИСАНИЯ =================
+
+def get_description(ad):
+    link = ad.get("ad_link")
+
+    if not link:
+        return None
+
+    if link.startswith("/"):
+        link = "https://www.kufar.by" + link
 
     try:
-        ads, total = get_all_ads()
-
-        print("\n=== ПРОВЕРКА НОВИЗНЫ ОБЪЯВЛЕНИЙ ===")
-
-        for ad in ads[:10]:
-            print(
-                ad.get("list_time"),
-                "|",
-                ad.get("price_byn"),
-                "BYN |",
-                ad.get("subject")
-            )
-
-        if ads:
-            print("\n=== ТЕСТ ОПИСАНИЯ ОДНОГО ОБЪЯВЛЕНИЯ ===")
-            result = check_ad_description(ads[0])
-            print("Результат:", result)
-
-        accepted = []
-        rejected = []
-
-        for ad in ads:
-            title = ad.get("subject") or "Без названия"
-            ad_id = ad.get("ad_id")
-
-            link = ad.get("ad_link") or (
-                "https://www.kufar.by/item/" + str(ad_id)
-            )
-
-            try:
-                price = float(ad.get("price_byn"))
-            except (TypeError, ValueError):
-                rejected.append((title, "Некорректная цена"))
-                continue
-
-            if price < MIN_PRICE or price > MAX_PRICE:
-                rejected.append((title, "Цена вне диапазона"))
-                continue
-
-            remuneration = get_param(ad, "remuneration_type")
-
-            if remuneration is not None and str(remuneration) != "1":
-                rejected.append((title, "Не обычная цена"))
-                continue
-
-            if has_exchange_in_title(title):
-                rejected.append((title, "Обмен указан в заголовке"))
-                continue
-
-            accepted.append({
-                "title": title,
-                "price": price,
-                "condition": get_param(ad, "condition"),
-                "brand": get_param(ad, "phones_brand"),
-                "model": get_param(ad, "phones_model"),
-                "list_time": ad.get("list_time"),
-                "link": link
-            })
-
-        print("\nИСКЛЮЧЕНО:", len(rejected))
-
-        print("\nПРИЧИНЫ ИСКЛЮЧЕНИЯ:")
-
-        reasons = Counter(
-            reason for title, reason in rejected
+        response = requests.get(
+            link,
+            headers=HEADERS,
+            timeout=20
         )
 
-        for reason, count in reasons.items():
-            print(reason, ":", count)
+        if response.status_code == 429:
+            print("Kufar ограничил запросы.")
+            return None
 
-        print("\nПЕРВЫЕ 15 ИСКЛЮЧЁННЫХ:")
+        response.raise_for_status()
 
-        for title, reason in rejected[:15]:
-            print("-", title, "|", reason)
+        soup = BeautifulSoup(response.text, "html.parser")
 
-        print("\nПОДХОДЯЩИХ ОБЪЯВЛЕНИЙ:", len(accepted))
+        description = soup.find(attrs={"itemprop": "description"})
 
-        for item in accepted:
-            print("\n" + item["title"])
-            print("Цена:", item["price"], "BYN")
-            print("Состояние:", item["condition"] or "Не указано")
-            print("Бренд:", item["brand"] or "Не указан")
-            print("Модель:", item["model"] or "Не указана")
-            print("Дата публикации:", item["list_time"])
-            print("Ссылка:", item["link"])
+        if description:
+            return description.get_text(" ", strip=True)
 
-    except Exception as error:
-        print("ОШИБКА СКАНЕРА:", error)
-        raise
+        # Дополнительная проверка структурированных данных
+        for script in soup.find_all(
+            "script",
+            type="application/ld+json"
+        ):
+            try:
+                data = json.loads(script.string or script.get_text())
+
+                if isinstance(data, dict):
+                    text = data.get("description")
+                    if text:
+                        return str(text)
+
+            except (ValueError, TypeError):
+                continue
+
+        return None
+
+    except requests.RequestException as error:
+        print("Ошибка загрузки описания:", error)
+        return None
+
+
+# ================= NANO GPT =================
+
+def analyze_with_ai(ad, description):
+    if not API_KEY:
+        raise RuntimeError("Не найден NANOGPT_API_KEY в GitHub Secrets")
+
+    title = ad.get("subject") or "Без названия"
+    card_price = ad.get("price_byn")
+
+    prompt = f"""
+Ты анализируешь объявления Kufar для перепродажи смартфонов.
+
+Название: {title}
+Цена в карточке Kufar: {card_price} BYN
+Описание продавца: {description}
+
+Определи:
+
+1. Продавец действительно продаёт телефон или предлагает обмен?
+2. Какая реальная цена покупки указана в описании?
+3. Совпадает ли цена в карточке с описанием?
+4. Есть ли неисправности, повреждения или недостатки?
+5. Какое состояние телефона?
+6. Какая примерная цена перепродажи в BYN?
+7. Какая потенциальная прибыль?
+
+Правила:
+- Обмен, продажа запчастей и предложения "цену предлагайте"
+  не считать подтверждённой продажей.
+- Если написано "1 рубль", но карточка показывает другую цену,
+  отметь несоответствие.
+- Если цена неясна, укажи null.
+- Не выдумывай характеристики телефона.
+- Не скрывай неисправности.
+- Не обещай прибыль.
+- Если модель телефона неизвестна, не выдумывай цену перепродажи.
+- Оценивай консервативно.
+
+Верни только JSON следующего вида:
+
+{{
+  "transaction_type": "sale/exchange/unclear",
+  "real_price_byn": null,
+  "price_status": "confirmed/mismatch/unclear",
+  "condition_summary": "описание состояния",
+  "defects": [],
+  "resale_price_byn": null,
+  "profit_byn": null,
+  "confidence": "low/medium/high",
+  "reason": "объяснение решения"
+}}
+"""
+
+    response = requests.post(
+        AI_URL,
+        headers={
+            "Authorization": "Bearer " + API_KEY,
+            "Content-Type": "application/json"
+        },
+        json={
+            "model": AI_MODEL,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Ты внимательный аналитик объявлений смартфонов."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            "temperature": 0.1,
+            "max_tokens": 700
+        },
+        timeout=90
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+    content = result["choices"][0]["message"]["content"]
+
+    if isinstance(content, list):
+        content = "".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict)
+        )
+
+    match = re.search(r"\{.*\}", content, re.DOTALL)
+
+    if not match:
+        raise ValueError("ИИ вернул ответ не в формате JSON")
+
+    return json.loads(match.group(0))
+
+
+# ================= ПАМЯТЬ ОБЪЯВЛЕНИЙ =================
+
+def load_seen():
+    try:
+        with open(SEEN_FILE, "r", encoding="utf-8") as file:
+            return set(json.load(file))
+    except (FileNotFoundError, ValueError):
+        return set()
+
+
+def save_seen(seen):
+    with open(SEEN_FILE, "w", encoding="utf-8") as file:
+        json.dump(list(seen)[-1000:], file)
+
+
+# ================= ОСНОВНАЯ ПРОГРАММА =================
+
+def main():
+    print("KUFAЯ PROFIT — NANO GPT")
+    print("Поиск самых новых объявлений...")
+
+    ads = get_all_ads()
+    seen = load_seen()
+
+    new_ads = [
+        ad for ad in ads
+        if str(ad.get("ad_id")) not in seen
+    ]
+
+    print("Новых объявлений:", len(new_ads))
+
+    analyzed = 0
+
+    for ad in new_ads:
+        if analyzed >= MAX_AI_PER_RUN:
+            break
+
+        title = ad.get("subject") or "Без названия"
+        ad_id = str(ad.get("ad_id"))
+        card_price = ad.get("price_byn")
+
+        try:
+            card_price = float(card_price)
+        except (TypeError, ValueError):
+            continue
+
+        if card_price > MAX_PRICE:
+            seen.add(ad_id)
+            continue
+
+        print("\n--------------------------------")
+        print("Объявление:", title)
+        print("Цена карточки:", card_price, "BYN")
+        print("Дата:", get_date(ad))
+
+        description = get_description(ad)
+
+        if not description:
+            print("Описание не получено. Повторим позже.")
+            continue
+
+        print("Описание получено.")
+
+        time.sleep(1)
+
+        try:
+            result = analyze_with_ai(ad, description)
+        except Exception as error:
+            print("Ошибка NanoGPT:", error)
+            break
+
+        analyzed += 1
+        seen.add(ad_id)
+
+        print("\nАНАЛИЗ ИИ:")
+        print("Тип сделки:", result.get("transaction_type"))
+        print("Реальная цена:", result.get("real_price_byn"))
+        print("Проверка цены:", result.get("price_status"))
+        print("Состояние:", result.get("condition_summary"))
+        print("Неисправности:", result.get("defects"))
+        print("Перепродажа:", result.get("resale_price_byn"))
+        print("Прибыль:", result.get("profit_byn"))
+        print("Уверенность:", result.get("confidence"))
+        print("Причина:", result.get("reason"))
+
+        real_price = result.get("real_price_byn")
+        resale_price = result.get("resale_price_byn")
+
+        try:
+            profit = float(resale_price) - float(real_price)
+        except (TypeError, ValueError):
+            profit = None
+
+        if (
+            result.get("transaction_type") == "sale"
+            and result.get("price_status") == "confirmed"
+            and real_price is not None
+            and float(real_price) <= MAX_PRICE
+            and profit is not None
+            and profit >= MIN_PROFIT
+        ):
+            print("\n*** ВОЗМОЖНО ВЫГОДНОЕ ОБЪЯВЛЕНИЕ ***")
+            print("Потенциальная прибыль:", round(profit, 2), "BYN")
+            print(ad.get("ad_link"))
+
+        else:
+            print("\nНе прошло проверку выгодной покупки.")
+
+        time.sleep(2)
+
+    save_seen(seen)
+
+    print("\n--------------------------------")
+    print("Проверка завершена.")
+    print("Объявлений обработано ИИ:", analyzed)
 
 
 if __name__ == "__main__":
