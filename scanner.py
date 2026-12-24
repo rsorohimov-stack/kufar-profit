@@ -31,7 +31,7 @@ EXCHANGE_WORDS = [
 def get_param(ad, name):
     for item in ad.get("ad_parameters", []):
         if item.get("p") == name:
-            return item.get("vl") or item.get("v")
+            return item.get("v")
     return None
 
 
