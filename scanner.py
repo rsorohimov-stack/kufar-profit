@@ -1,5 +1,6 @@
 
-import requests
+
+            params["cuimport requests
 import time
 
 API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
@@ -72,8 +73,7 @@ def get_all_ads():
     for page_number in range(1, MAX_PAGES + 1):
         params = PARAMS.copy()
 
-        if cursor:
-            params["cursor"] = cursor
+        if cursor:rsor"] = cursor
 
         print(f"\nЗагружаем страницу {page_number}...")
 
@@ -123,9 +123,26 @@ def main():
     print("KUFAЯ PROFIT")
     print("Проверка Kufar...")
 
+    
     try:
         ads, total = get_all_ads()
 
+        print("\n=== ПРОВЕРКА НОВИЗНЫ ОБЪЯВЛЕНИЙ ===")
+        for ad in ads[:10]:
+            print(
+                ad.get("list_time"),
+                "|",
+                ad.get("price_byn"),
+                "BYN |",
+                ad.get("subject")
+            )
+
+        if ads:
+            print("\n=== ТЕСТ ОПИСАНИЯ ОДНОГО ОБЪЯВЛЕНИЯ ===")
+            result = check_ad_description(ads[0])
+            print("Результат:", result)
+
+            
         if ads:
             print("\n=== ТЕСТ ОПИСАНИЯ ОДНОГО ОБЪЯВЛЕНИЯ ===")
             result = check_ad_description(ads[0])
