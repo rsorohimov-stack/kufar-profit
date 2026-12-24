@@ -1,6 +1,7 @@
 
 
-            params["cuimport requests
+            
+import requests
 import time
 
 API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
@@ -13,6 +14,7 @@ PARAMS = {
     "size": "30",
     "lang": "ru"
 }
+
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0",
