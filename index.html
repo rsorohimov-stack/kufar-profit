@@ -3,47 +3,41 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#101812">
+<link rel="manifest" href="./manifest.json">
 <title>KUFAR PROFIT</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101812;color:#eef4e9;font:15px system-ui,Arial}
 header{padding:22px 18px;background:linear-gradient(135deg,#203426,#111b14);border-bottom:1px solid #40513e}
-.brand{font-size:25px;font-weight:900;letter-spacing:1px}.brand span{color:#b9df82}
-.muted{color:#9eae9a;font-size:12px}.wrap{max-width:760px;margin:auto;padding:16px}
-.status{display:inline-block;margin-top:12px;padding:6px 10px;border-radius:20px;background:#293c2b;color:#bce58a;font-size:12px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
-.card{background:#1b281e;border:1px solid #344633;border-radius:14px;padding:14px}
-.k{font-size:12px;color:#aab8a4}.v{font-size:24px;font-weight:800;margin-top:4px}
-h2{font-size:18px;margin:22px 0 10px}
-label{display:block;color:#aebba8;font-size:12px;margin:10px 0 5px}
-input,select{width:100%;padding:12px;border:1px solid #465744;border-radius:10px;background:#111a13;color:#fff;font-size:15px}
+.brand{font-size:25px;font-weight:900;letter-spacing:1px}.brand span{color:#b9df82}.muted{color:#9eae9a;font-size:12px}
+.wrap{max-width:760px;margin:auto;padding:16px}.status{display:inline-block;margin-top:12px;padding:6px 10px;border-radius:20px;background:#293c2b;color:#bce58a;font-size:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.card{background:#1b281e;border:1px solid #344633;border-radius:14px;padding:14px}
+.k{font-size:12px;color:#aab8a4}.v{font-size:24px;font-weight:800;margin-top:4px}h2{font-size:18px;margin:22px 0 10px}
+label{display:block;color:#aebba8;font-size:12px;margin:10px 0 5px}input,select{width:100%;padding:12px;border:1px solid #465744;border-radius:10px;background:#111a13;color:#fff;font-size:15px}
 button{border:0;border-radius:11px;background:#b9df82;color:#172115;padding:13px 16px;font-weight:800;font-size:15px;width:100%;margin-top:12px}
-.secondary{background:#29382a;color:#e8f0e2}
-.note{font-size:12px;line-height:1.5;color:#aab8a4}
-.empty{text-align:center;padding:24px 12px;color:#aab8a4}
-.pill{color:#c4e99a;background:#293b29;border-radius:20px;padding:4px 8px;font-size:11px}
+.note{font-size:12px;line-height:1.5;color:#aab8a4}.empty{text-align:center;padding:24px 12px;color:#aab8a4}.pill{color:#c4e99a;background:#293b29;border-radius:20px;padding:4px 8px;font-size:11px}
 footer{text-align:center;padding:24px;color:#71816d;font-size:11px}
 </style></head>
 <body>
-<header><div class="brand">KUFAЯ <span>PROFIT</span></div><div class="muted">PHONE RESALE SCANNER</div><div class="status">● Личный кабинет · демо-режим</div></header>
+<header><div class="brand">KUFAЯ <span>PROFIT</span></div><div class="muted">PHONE RESALE SCANNER</div><div class="status">● Личный кабинет · ранняя версия</div></header>
 <main class="wrap">
 <div class="grid">
- <div class="card"><div class="k">Максимальная цена</div><div class="v">300 BYN</div></div>
- <div class="card"><div class="k">Минимальная прибыль</div><div class="v">30 BYN</div></div>
+ <div class="card"><div class="k">Максимальная цена</div><div class="v" id="budgetView">300 BYN</div></div>
+ <div class="card"><div class="k">Минимальная прибыль</div><div class="v" id="profitView">30 BYN</div></div>
  <div class="card"><div class="k">Интервал проверки</div><div class="v">5 минут</div></div>
- <div class="card"><div class="k">Найдено выгодных</div><div class="v" id="count">0</div></div>
+ <div class="card"><div class="k">Выгодных найдено</div><div class="v">0</div></div>
 </div>
-<h2>Параметры поиска</h2>
-<div class="card">
+<h2>Параметры поиска</h2><div class="card">
 <label>Максимальная цена, BYN</label><input id="budget" type="number" value="300" min="1">
 <label>Минимальная прибыль, BYN</label><input id="profit" type="number" value="30" min="1">
 <label>Состояние телефона</label><select id="condition"><option>Любое состояние</option><option>Хорошее</option><option>Новое</option><option>На запчасти / неисправен</option></select>
-<button onclick="save()">Сохранить настройки</button><div class="note" id="saved" style="margin-top:8px">Настройки пока не сохранены.</div>
-</div>
-<h2>Выгодные объявления</h2>
-<div class="card empty"><div style="font-size:30px">⌕</div><b>Пока нет объявлений</b><p class="note">Здесь будут появляться реальные предложения после подключения и проверки источника данных Kufar.</p><span class="pill">Сканирование ещё не подключено</span></div>
-<h2>Как работает оценка</h2>
-<div class="card note">Потенциальная прибыль = предполагаемая цена перепродажи − цена покупки − расходы. Оценка не гарантирует продажу или прибыль. Перед покупкой проверяй IMEI, блокировки, состояние аккумулятора и документы.</div>
-</main><footer>KUFAЯ PROFIT · ранняя версия интерфейса 0.1</footer>
+<button onclick="save()">Сохранить настройки</button><div class="note" id="saved" style="margin-top:8px">Настройки пока не сохранены.</div></div>
+<h2>Выгодные объявления</h2><div class="card empty"><div style="font-size:30px">⌕</div><b>Пока нет объявлений</b><p class="note">Реальные предложения появятся после подключения и проверки источника данных Kufar.</p><span class="pill">Сканирование ещё не подключено</span></div>
+<h2>Оценка прибыли</h2><div class="card note">Потенциальная прибыль = предполагаемая цена перепродажи − цена покупки − расходы. Оценка не гарантирует продажу или прибыль. Перед покупкой проверяй IMEI, блокировки, состояние аккумулятора и документы.</div>
+</main><footer>KUFAЯ PROFIT · PWA · версия 0.2</footer>
 <script>
-function save(){const b=Math.max(1,Number(document.getElementById('budget').value)||300),p=Math.max(1,Number(document.getElementById('profit').value)||30);localStorage.setItem('kp_budget',b);localStorage.setItem('kp_profit',p);document.getElementById('saved').textContent='Сохранено на этом устройстве: бюджет '+b+' BYN, минимальная прибыль '+p+' BYN.'}
+function save(){const b=Math.max(1,Number(document.getElementById('budget').value)||300),p=Math.max(1,Number(document.getElementById('profit').value)||30);localStorage.setItem('kp_budget',b);localStorage.setItem('kp_profit',p);localStorage.setItem('kp_condition',document.getElementById('condition').value);document.getElementById('budgetView').textContent=b+' BYN';document.getElementById('profitView').textContent=p+' BYN';document.getElementById('saved').textContent='Сохранено на этом устройстве.'}
+if(localStorage.getItem('kp_budget'))document.getElementById('budget').value=localStorage.getItem('kp_budget');
+if(localStorage.getItem('kp_profit'))document.getElementById('profit').value=localStorage.getItem('kp_profit');
+if(localStorage.getItem('kp_condition'))document.getElementById('condition').value=localStorage.getItem('kp_condition');
+if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));}
 </script></body></html>

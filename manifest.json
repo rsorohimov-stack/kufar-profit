@@ -1,0 +1,27 @@
+{
+  "id": "./",
+  "name": "KUFAR PROFIT — Phone Scanner",
+  "short_name": "KUFAR PROFIT",
+  "description": "Сканер объявлений смартфонов для перепродажи",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101812",
+  "theme_color": "#101812",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
