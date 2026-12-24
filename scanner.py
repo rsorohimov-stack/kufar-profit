@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 # ================= НАСТРОЙКИ =================
 
-API_URL = "https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated"
+API_URL = "https://api.kufar.by/search-api/v2/search/rendered-paginated"
 AI_URL = "https://api.nano-gpt.com/api/v1/chat/completions"
 
 AI_MODEL = "z-ai/glm-5.3"
