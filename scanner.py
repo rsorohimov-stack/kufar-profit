@@ -17,9 +17,10 @@ AI_MODEL = "z-ai/glm-5.3"
 API_KEY = os.getenv("NANOGPT_API_KEY")
 
 MAX_PRICE = 300
-MAX_PAGES = 10
-MAX_AI_PER_RUN = 10
 MIN_PROFIT = 30
+MAX_PAGES = 10
+PAGE_SIZE = 100
+MAX_AI_PER_RUN = 10
 MAX_AD_AGE_HOURS = 48
 
 SEEN_FILE = "seen_ads.json"
@@ -27,18 +28,27 @@ SEEN_FILE = "seen_ads.json"
 PARAMS = {
     "cat": "17010",
     "typ": "sell",
-    "cur": "BYN",
+    "cur": "BYR",
     "prc": "r:0,300",
-    "size": "30",
+    "size": str(PAGE_SIZE),
     "lang": "ru",
     "sort": "lst.d"
 }
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0",
-    "Accept": "application/json",
-    "Referer": "https://www.kufar.by/"
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "ru-RU,ru;q=0.9",
+    "Referer": "https://www.kufar.by/",
+    "Origin": "https://www.kufar.by"
 }
+
+session = requests.Session()
+session.headers.update(HEADERS)
 
 
 # ================= ССЫЛКА =================
@@ -68,9 +78,8 @@ def get_date(ad):
 
 
 def get_datetime(ad):
-    value = get_date(ad)
-
     try:
+        value = get_date(ad)
         date = datetime.fromisoformat(
             value.replace("Z", "+00:00")
         )
@@ -84,23 +93,11 @@ def get_datetime(ad):
         return None
 
 
-# ================= ПАРАМЕТРЫ =================
-
-def get_param(ad, name, display=False):
-    for item in ad.get("ad_parameters", []):
-        if item.get("p") == name:
-            if display:
-                return item.get("vl") or item.get("pl") or item.get("v")
-            return item.get("v")
-
-    return None
-
-
-# ================= ЗАГРУЗКА ОБЪЯВЛЕНИЙ =================
+# ================= ЗАГРУЗКА KUFAР =================
 
 def get_all_ads():
     all_ads = []
-    seen_ids = set()
+    collected_ids = set()
     cursor = None
 
     for page_number in range(1, MAX_PAGES + 1):
@@ -109,32 +106,44 @@ def get_all_ads():
         if cursor:
             params["cursor"] = cursor
 
-        print("Загружаем страницу:", page_number)
+        print(f"\nЗагружаем страницу: {page_number}")
 
         try:
-            response = requests.get(
+            response = session.get(
                 API_URL,
                 params=params,
-                headers=HEADERS,
-                timeout=30
+                timeout=35
             )
 
+            print("HTTP:", response.status_code)
             response.raise_for_status()
+
             data = response.json()
 
-        except requests.RequestException as error:
-            print("Ошибка загрузки Kufar:", error)
+        except (requests.RequestException, ValueError) as error:
+            print("Ошибка Kufar:", error)
             break
 
         ads = data.get("ads", [])
+
+        if not isinstance(ads, list):
+            print("Неожиданный формат ответа Kufar.")
+            break
+
+        if page_number == 1:
+            print("Адрес запроса:", response.url)
+            print("Всего по данным API:", data.get("total", "не указано"))
+
         print("Получено:", len(ads))
 
         for ad in ads:
-            ad_id = str(ad.get("ad_id"))
+            ad_id = str(ad.get("ad_id") or "")
 
-            if ad_id not in seen_ids:
-                seen_ids.add(ad_id)
-                all_ads.append(ad)
+            if not ad_id or ad_id in collected_ids:
+                continue
+
+            collected_ids.add(ad_id)
+            all_ads.append(ad)
 
         cursor = None
 
@@ -143,17 +152,19 @@ def get_all_ads():
                 cursor = page.get("token")
                 break
 
-        if not cursor:
+        if not cursor or not ads:
             break
 
         time.sleep(1)
 
     all_ads.sort(
-        key=lambda ad: get_datetime(ad) or datetime.min.replace(tzinfo=timezone.utc),
+        key=lambda ad: get_datetime(ad) or datetime.min.replace(
+            tzinfo=timezone.utc
+        ),
         reverse=True
     )
 
-    print("Всего объявлений:", len(all_ads))
+    print("\nВсего уникальных объявлений:", len(all_ads))
 
     return all_ads
 
@@ -167,14 +178,13 @@ def get_description(ad):
         return None
 
     try:
-        response = requests.get(
+        response = session.get(
             link,
-            headers=HEADERS,
             timeout=25
         )
 
         if response.status_code == 429:
-            print("Kufar ограничил запросы.")
+            print("Kufar ограничил запросы. Попробуем позже.")
             return None
 
         response.raise_for_status()
@@ -187,30 +197,56 @@ def get_description(ad):
 
         if description:
             text = description.get_text(" ", strip=True)
-
             if text:
                 return text
 
+        # Поиск описания в JSON-LD
         for script in soup.find_all(
             "script",
             type="application/ld+json"
         ):
             try:
-                data = json.loads(
-                    script.string or script.get_text()
-                )
+                raw = script.string or script.get_text()
+                data = json.loads(raw)
 
                 objects = data if isinstance(data, list) else [data]
 
                 for obj in objects:
                     if isinstance(obj, dict):
                         text = obj.get("description")
-
                         if text:
-                            return str(text)
+                            return BeautifulSoup(
+                                str(text),
+                                "html.parser"
+                            ).get_text(" ", strip=True)
 
             except (ValueError, TypeError):
                 continue
+
+        # Поиск описания в Next.js
+        next_data = soup.find("script", id="__NEXT_DATA__")
+
+        if next_data:
+            try:
+                data = json.loads(next_data.string or next_data.get_text())
+
+                ad_view = (
+                    data.get("props", {})
+                    .get("initialState", {})
+                    .get("adView", {})
+                    .get("data", {})
+                )
+
+                text = ad_view.get("body") or ad_view.get("description")
+
+                if text:
+                    return BeautifulSoup(
+                        str(text),
+                        "html.parser"
+                    ).get_text(" ", strip=True)
+
+            except (ValueError, TypeError, AttributeError):
+                pass
 
         meta = soup.find(
             "meta",
@@ -239,8 +275,7 @@ def analyze_with_ai(ad, description):
     card_price = ad.get("price_byn")
 
     prompt = f"""
-Ты профессиональный аналитик объявлений смартфонов Kufar.
-Цель — найти телефоны для перепродажи в Беларуси.
+Ты профессиональный аналитик рынка смартфонов Беларуси.
 
 Название: {title}
 Цена карточки: {card_price} BYN
@@ -250,7 +285,7 @@ def analyze_with_ai(ad, description):
 
 1. Продаёт ли продавец телефон или предлагает обмен?
 2. Реальную цену покупки.
-3. Совпадает ли цена в карточке с описанием.
+3. Совпадает ли цена карточки с описанием?
 4. Точную модель и модификацию.
 5. Состояние, дефекты, износ аккумулятора и ремонт.
 6. Возможную цену перепродажи в Беларуси.
@@ -267,8 +302,9 @@ def analyze_with_ai(ad, description):
 - Учитывай неисправности и стоимость ремонта.
 - Не считай неисправный телефон полностью рабочим.
 - Оценивай перепродажу консервативно.
+- Не обещай гарантированную прибыль.
 - Если цена неизвестна, используй null.
-- Если модель неизвестна, не выдумывай цену.
+- Если модель неизвестна, не выдумывай цену перепродажи.
 - Не исключай потенциально интересные объявления без цены.
 
 Верни только JSON:
@@ -349,12 +385,12 @@ def classify_ad(result):
     resale_price = result.get("resale_price_byn")
 
     reason = str(result.get("reason", "")).lower()
-    title = str(result.get("condition_summary", "")).lower()
+    condition = str(result.get("condition_summary", "")).lower()
 
     if transaction == "exchange":
         return "rejected", None
 
-    if any(word in reason + " " + title for word in [
+    if any(word in reason + " " + condition for word in [
         "только запчасти",
         "на запчасти",
         "партия телефонов",
@@ -375,6 +411,7 @@ def classify_ad(result):
         and price_status == "confirmed"
         and real_price is not None
         and real_price <= MAX_PRICE
+        and real_price > 0
         and profit is not None
         and profit >= MIN_PROFIT
     ):
@@ -391,28 +428,34 @@ def classify_ad(result):
 def load_seen():
     try:
         with open(SEEN_FILE, "r", encoding="utf-8") as file:
-            return set(json.load(file))
+            data = json.load(file)
 
-    except (FileNotFoundError, ValueError):
+            if isinstance(data, list):
+                return set(str(x) for x in data)
+
+            return set()
+
+    except (FileNotFoundError, ValueError, TypeError):
         return set()
 
 
 def save_seen(seen):
     with open(SEEN_FILE, "w", encoding="utf-8") as file:
-        json.dump(list(seen)[-1000:], file)
+        json.dump(
+            list(seen)[-5000:],
+            file,
+            ensure_ascii=False
+        )
 
 
 # ================= ВЫВОД =================
 
 def print_result(ad, result, category, profit):
-    url = get_ad_url(ad)
-
     print("\n================================")
     print("НАЗВАНИЕ:", ad.get("subject"))
     print("ЦЕНА КАРТОЧКИ:", ad.get("price_byn"), "BYN")
     print("ДАТА:", get_date(ad))
-
-    print("\nКАТЕГОРИЯ:", category)
+    print("КАТЕГОРИЯ:", category)
 
     print("Тип сделки:", result.get("transaction_type"))
     print("Реальная цена:", result.get("real_price_byn"))
@@ -428,15 +471,17 @@ def print_result(ad, result, category, profit):
 
     print("Уверенность:", result.get("confidence"))
     print("Причина:", result.get("reason"))
-    print("\nССЫЛКА:", url or "Ссылка отсутствует")
+    print("ССЫЛКА:", get_ad_url(ad))
 
 
 # ================= ОСНОВНАЯ ПРОГРАММА =================
 
 def main():
     print("KUFAЯ PROFIT — NANO GPT")
-    print("Поиск самых новых объявлений...")
+    print("Поиск по всей Беларуси...")
     print("ИСПОЛЬЗУЕМЫЙ API:", API_URL)
+    print("Максимальная цена:", MAX_PRICE, "BYN")
+    print("Сортировка: сначала новые")
 
     ads = get_all_ads()
     seen = load_seen()
@@ -444,17 +489,11 @@ def main():
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=MAX_AD_AGE_HOURS)
 
-    print("\nТОП-15 ОБЪЯВЛЕНИЙ KUFAР:")
+    print("\nТОП-15 ОБЪЯВЛЕНИЙ:")
 
     for ad in ads[:15]:
         ad_id = str(ad.get("ad_id"))
-        date = get_datetime(ad)
-
-        status = (
-            "УЖЕ ПРОВЕРЕНО"
-            if ad_id in seen
-            else "НОВОЕ"
-        )
+        status = "УЖЕ ПРОВЕРЕНО" if ad_id in seen else "НОВОЕ"
 
         print(
             get_date(ad),
@@ -491,10 +530,9 @@ def main():
 
         title = ad.get("subject") or "Без названия"
         ad_id = str(ad.get("ad_id"))
-        card_price = ad.get("price_byn")
 
         try:
-            card_price = float(card_price)
+            card_price = float(ad.get("price_byn"))
         except (TypeError, ValueError):
             card_price = None
 
