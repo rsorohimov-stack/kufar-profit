@@ -35,21 +35,25 @@ def main():
         data = response.json()
         ads = data.get("ads", [])
 
+        if ads:
+            print("ПОЛЯ ОБЪЯВЛЕНИЯ:")
+            print(list(ads[0].keys()))
+
+            print("СТРУКТУРА ПОЛЕЙ:")
+            for key, value in ads[0].items():
+                if isinstance(value, dict):
+                    print(key, ":", list(value.keys()))
+                elif isinstance(value, list) and value and isinstance(value[0], dict):
+                    print(key, ":", list(value[0].keys()))
+        else:
+            print("Объявлений нет")
+
         print("Найдено объявлений:", len(ads))
 
         for ad in ads:
-            title = ad.get("subject", "Без названия")
-            price = ad.get("price_byn", "Не указана")
-            ad_id = ad.get("ad_id")
-
-            print("\n" + title)
-            print("Цена:", price)
-
-            if ad_id:
-                print(
-                    "https://www.kufar.by/item/"
-                    + str(ad_id)
-                )
+            print("\n" + str(ad.get("subject", "Без названия")))
+            print("Цена:", ad.get("price_byn", "Не указана"))
+            print("ID:", ad.get("ad_id"))
 
     except Exception as error:
         print("Ошибка:", error)
