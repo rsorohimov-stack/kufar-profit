@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -8,7 +7,7 @@ import requests
 from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 
-# ================= НАСТРОЙКИ =================
+# ============== НАСТРОЙКИ ==============
 
 API_URL = "https://api.kufar.by/search-api/v2/search/rendered-paginated"
 AI_URL = "https://api.nano-gpt.com/api/v1/chat/completions"
@@ -18,9 +17,13 @@ API_KEY = os.getenv("NANOGPT_API_KEY")
 
 MAX_PRICE = 300
 MIN_PROFIT = 30
-MAX_PAGES = 10
+
 PAGE_SIZE = 100
-MAX_AI_PER_RUN = 10
+MAX_PAGES = 5
+MAX_AI_PER_CYCLE = 2
+
+SCAN_INTERVAL = 60
+RUN_SECONDS = 270
 MAX_AD_AGE_HOURS = 48
 
 SEEN_FILE = "seen_ads.json"
@@ -29,18 +32,13 @@ PARAMS = {
     "cat": "17010",
     "typ": "sell",
     "cur": "BYR",
-    "prc": "r:0,300",
     "size": str(PAGE_SIZE),
     "lang": "ru",
     "sort": "lst.d"
 }
 
 HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "ru-RU,ru;q=0.9",
     "Referer": "https://www.kufar.by/",
@@ -51,16 +49,14 @@ session = requests.Session()
 session.headers.update(HEADERS)
 
 
-# ================= ССЫЛКА =================
+# ============== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ==============
 
 def get_ad_url(ad):
     link = ad.get("ad_link")
 
     if not link:
         ad_id = ad.get("ad_id")
-        if ad_id:
-            return f"https://www.kufar.by/item/{ad_id}"
-        return None
+        return f"https://www.kufar.by/item/{ad_id}" if ad_id else None
 
     if link.startswith("//"):
         return "https:" + link
@@ -71,18 +67,11 @@ def get_ad_url(ad):
     return link
 
 
-# ================= ДАТА =================
-
-def get_date(ad):
-    return ad.get("list_time") or ""
-
-
 def get_datetime(ad):
+    value = ad.get("list_time") or ""
+
     try:
-        value = get_date(ad)
-        date = datetime.fromisoformat(
-            value.replace("Z", "+00:00")
-        )
+        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
 
         if date.tzinfo is None:
             date = date.replace(tzinfo=timezone.utc)
@@ -93,11 +82,24 @@ def get_datetime(ad):
         return None
 
 
-# ================= ЗАГРУЗКА KUFAР =================
+def get_price(ad):
+    try:
+        value = ad.get("price_byn")
+
+        if value is None:
+            return None
+
+        return float(value)
+
+    except (TypeError, ValueError):
+        return None
+
+
+# ============== ЗАГРУЗКА KUFAР ==============
 
 def get_all_ads():
     all_ads = []
-    collected_ids = set()
+    collected = set()
     cursor = None
 
     for page_number in range(1, MAX_PAGES + 1):
@@ -106,18 +108,17 @@ def get_all_ads():
         if cursor:
             params["cursor"] = cursor
 
-        print(f"\nЗагружаем страницу: {page_number}")
+        print(f"Загружаем страницу {page_number}...")
 
         try:
             response = session.get(
                 API_URL,
                 params=params,
-                timeout=35
+                timeout=25
             )
 
             print("HTTP:", response.status_code)
             response.raise_for_status()
-
             data = response.json()
 
         except (requests.RequestException, ValueError) as error:
@@ -127,23 +128,21 @@ def get_all_ads():
         ads = data.get("ads", [])
 
         if not isinstance(ads, list):
-            print("Неожиданный формат ответа Kufar.")
+            print("Неверный формат ответа Kufar")
             break
 
         if page_number == 1:
+            print("Всего объявлений по API:", data.get("total"))
             print("Адрес запроса:", response.url)
-            print("Всего по данным API:", data.get("total", "не указано"))
 
         print("Получено:", len(ads))
 
         for ad in ads:
             ad_id = str(ad.get("ad_id") or "")
 
-            if not ad_id or ad_id in collected_ids:
-                continue
-
-            collected_ids.add(ad_id)
-            all_ads.append(ad)
+            if ad_id and ad_id not in collected:
+                collected.add(ad_id)
+                all_ads.append(ad)
 
         cursor = None
 
@@ -155,7 +154,7 @@ def get_all_ads():
         if not cursor or not ads:
             break
 
-        time.sleep(1)
+        time.sleep(0.5)
 
     all_ads.sort(
         key=lambda ad: get_datetime(ad) or datetime.min.replace(
@@ -164,43 +163,36 @@ def get_all_ads():
         reverse=True
     )
 
-    print("\nВсего уникальных объявлений:", len(all_ads))
-
+    print("Всего уникальных объявлений:", len(all_ads))
     return all_ads
 
 
-# ================= ОПИСАНИЕ =================
+# ============== ЗАГРУЗКА ОПИСАНИЯ ==============
 
 def get_description(ad):
-    link = get_ad_url(ad)
+    url = get_ad_url(ad)
 
-    if not link:
+    if not url:
         return None
 
     try:
-        response = session.get(
-            link,
-            timeout=25
-        )
+        response = session.get(url, timeout=20)
 
         if response.status_code == 429:
-            print("Kufar ограничил запросы. Попробуем позже.")
+            print("Kufar ограничил запросы")
             return None
 
         response.raise_for_status()
 
         soup = BeautifulSoup(response.text, "html.parser")
 
-        description = soup.find(
-            attrs={"itemprop": "description"}
-        )
+        description = soup.find(attrs={"itemprop": "description"})
 
         if description:
             text = description.get_text(" ", strip=True)
             if text:
                 return text
 
-        # Поиск описания в JSON-LD
         for script in soup.find_all(
             "script",
             type="application/ld+json"
@@ -208,27 +200,25 @@ def get_description(ad):
             try:
                 raw = script.string or script.get_text()
                 data = json.loads(raw)
-
                 objects = data if isinstance(data, list) else [data]
 
                 for obj in objects:
-                    if isinstance(obj, dict):
-                        text = obj.get("description")
-                        if text:
-                            return BeautifulSoup(
-                                str(text),
-                                "html.parser"
-                            ).get_text(" ", strip=True)
+                    if isinstance(obj, dict) and obj.get("description"):
+                        return BeautifulSoup(
+                            str(obj["description"]),
+                            "html.parser"
+                        ).get_text(" ", strip=True)
 
             except (ValueError, TypeError):
                 continue
 
-        # Поиск описания в Next.js
         next_data = soup.find("script", id="__NEXT_DATA__")
 
         if next_data:
             try:
-                data = json.loads(next_data.string or next_data.get_text())
+                data = json.loads(
+                    next_data.string or next_data.get_text()
+                )
 
                 ad_view = (
                     data.get("props", {})
@@ -248,10 +238,7 @@ def get_description(ad):
             except (ValueError, TypeError, AttributeError):
                 pass
 
-        meta = soup.find(
-            "meta",
-            attrs={"name": "description"}
-        )
+        meta = soup.find("meta", attrs={"name": "description"})
 
         if meta and meta.get("content"):
             return meta["content"]
@@ -259,53 +246,55 @@ def get_description(ad):
         return None
 
     except requests.RequestException as error:
-        print("Ошибка загрузки описания:", error)
+        print("Ошибка описания:", error)
         return None
 
 
-# ================= NANO GPT =================
+# ============== АНАЛИЗ GLM-5.3 ==============
 
 def analyze_with_ai(ad, description):
     if not API_KEY:
-        raise RuntimeError(
-            "Не найден NANOGPT_API_KEY в GitHub Secrets"
-        )
+        raise RuntimeError("Не найден NANOGPT_API_KEY")
 
     title = ad.get("subject") or "Без названия"
-    card_price = ad.get("price_byn")
+    card_price = get_price(ad)
 
     prompt = f"""
-Ты профессиональный аналитик рынка смартфонов Беларуси.
+Ты профессиональный аналитик рынка подержанных смартфонов Беларуси.
 
 Название: {title}
-Цена карточки: {card_price} BYN
+Цена карточки: {card_price if card_price is not None else "Не указана"} BYN
 Описание продавца: {description}
 
-Определи:
+Твоя задача — определить:
 
-1. Продаёт ли продавец телефон или предлагает обмен?
+1. Продаётся ли телефон или предлагается обмен.
 2. Реальную цену покупки.
-3. Совпадает ли цена карточки с описанием?
-4. Точную модель и модификацию.
-5. Состояние, дефекты, износ аккумулятора и ремонт.
-6. Возможную цену перепродажи в Беларуси.
-7. Потенциальную прибыль.
+3. Совпадает ли цена карточки с описанием.
+4. Точную модель и объём памяти.
+5. Состояние телефона.
+6. Все неисправности, повреждения и следы ремонта.
+7. Возможную консервативную цену перепродажи в Беларуси.
+8. Потенциальную прибыль после расходов на ремонт.
 
-ПРАВИЛА:
+ОСОБО ВАЖНЫЕ ПРАВИЛА:
 
 - Обмен не является продажей.
-- "Цену предлагайте" не является подтверждённой ценой.
-- Запчасти и партии неизвестных телефонов не подходят.
-- Цена 1, 2, 3 или 0.99 BYN обычно является заглушкой.
-- Если цена в карточке и описании отличается, укажи mismatch.
-- Не придумывай модель, характеристики или цену.
-- Учитывай неисправности и стоимость ремонта.
-- Не считай неисправный телефон полностью рабочим.
-- Оценивай перепродажу консервативно.
+- "Цену предлагайте" означает неизвестную цену.
+- Договорная цена не должна выдумываться.
+- Если карточка показывает цену, а описание ей не противоречит,
+  можно считать цену подтверждённой.
+- Если цена в карточке и описании отличается, status = mismatch.
+- Цены 1, 2, 3 и 0.99 BYN обычно являются заглушками.
+- Не включай кнопочные телефоны.
+- Не включай запчасти и партии неизвестных телефонов.
+- Учитывай стоимость ремонта.
+- Неисправный телефон нельзя оценивать как полностью рабочий.
+- Не выдумывай модель, характеристики и рыночные цены.
+- Если данных недостаточно, используй null.
 - Не обещай гарантированную прибыль.
-- Если цена неизвестна, используй null.
-- Если модель неизвестна, не выдумывай цену перепродажи.
-- Не исключай потенциально интересные объявления без цены.
+- Оценивай перепродажу осторожно.
+- Не считай торг подтверждённой скидкой.
 
 Верни только JSON:
 
@@ -313,7 +302,8 @@ def analyze_with_ai(ad, description):
   "transaction_type": "sale/exchange/unclear",
   "real_price_byn": null,
   "price_status": "confirmed/mismatch/unclear",
-  "condition_summary": "состояние телефона",
+  "model": "модель телефона",
+  "condition_summary": "состояние",
   "defects": [],
   "resale_price_byn": null,
   "profit_byn": null,
@@ -334,8 +324,8 @@ def analyze_with_ai(ad, description):
                 {
                     "role": "system",
                     "content": (
-                        "Ты осторожный аналитик рынка смартфонов. "
-                        "Не выдумывай цены и характеристики."
+                        "Ты осторожный аналитик смартфонов. "
+                        "Никогда не выдумывай данные."
                     )
                 },
                 {
@@ -344,9 +334,9 @@ def analyze_with_ai(ad, description):
                 }
             ],
             "temperature": 0.1,
-            "max_tokens": 900
+            "max_tokens": 1000
         },
-        timeout=90
+        timeout=75
     )
 
     response.raise_for_status()
@@ -375,20 +365,25 @@ def analyze_with_ai(ad, description):
     return json.loads(match.group(0))
 
 
-# ================= КАТЕГОРИИ =================
+# ============== ПРОВЕРКА РЕЗУЛЬТАТА ==============
 
 def classify_ad(result):
     transaction = result.get("transaction_type")
     price_status = result.get("price_status")
 
-    real_price = result.get("real_price_byn")
-    resale_price = result.get("resale_price_byn")
+    try:
+        price = float(result.get("real_price_byn"))
+        resale = float(result.get("resale_price_byn"))
+        profit = resale - price
+    except (TypeError, ValueError):
+        profit = None
+        price = None
 
     reason = str(result.get("reason", "")).lower()
     condition = str(result.get("condition_summary", "")).lower()
 
     if transaction == "exchange":
-        return "rejected", None
+        return "rejected", profit
 
     if any(word in reason + " " + condition for word in [
         "только запчасти",
@@ -396,22 +391,13 @@ def classify_ad(result):
         "партия телефонов",
         "скупает телефоны"
     ]):
-        return "rejected", None
-
-    try:
-        real_price = float(real_price)
-        resale_price = float(resale_price)
-        profit = resale_price - real_price
-
-    except (TypeError, ValueError):
-        profit = None
+        return "rejected", profit
 
     if (
         transaction == "sale"
         and price_status == "confirmed"
-        and real_price is not None
-        and real_price <= MAX_PRICE
-        and real_price > 0
+        and price is not None
+        and 0 < price <= MAX_PRICE
         and profit is not None
         and profit >= MIN_PROFIT
     ):
@@ -423,172 +409,177 @@ def classify_ad(result):
     return "rejected", profit
 
 
-# ================= ИСТОРИЯ =================
+# ============== ИСТОРИЯ ==============
 
 def load_seen():
     try:
         with open(SEEN_FILE, "r", encoding="utf-8") as file:
             data = json.load(file)
 
-            if isinstance(data, list):
-                return set(str(x) for x in data)
-
-            return set()
+        if isinstance(data, list):
+            return set(str(item) for item in data)
 
     except (FileNotFoundError, ValueError, TypeError):
-        return set()
+        pass
+
+    return set()
 
 
 def save_seen(seen):
     with open(SEEN_FILE, "w", encoding="utf-8") as file:
         json.dump(
-            list(seen)[-5000:],
+            list(seen)[-10000:],
             file,
             ensure_ascii=False
         )
 
 
-# ================= ВЫВОД =================
+# ============== ВЫВОД ==============
 
 def print_result(ad, result, category, profit):
     print("\n================================")
     print("НАЗВАНИЕ:", ad.get("subject"))
-    print("ЦЕНА КАРТОЧКИ:", ad.get("price_byn"), "BYN")
-    print("ДАТА:", get_date(ad))
-    print("КАТЕГОРИЯ:", category)
-
-    print("Тип сделки:", result.get("transaction_type"))
-    print("Реальная цена:", result.get("real_price_byn"))
-    print("Проверка цены:", result.get("price_status"))
-    print("Состояние:", result.get("condition_summary"))
-    print("Неисправности:", result.get("defects"))
-    print("Перепродажа:", result.get("resale_price_byn"), "BYN")
+    print("МОДЕЛЬ:", result.get("model"))
+    print("ЦЕНА КАРТОЧКИ:", get_price(ad))
+    print("ДАТА:", ad.get("list_time"))
+    print("РЕЗУЛЬТАТ:", category)
+    print("ТИП СДЕЛКИ:", result.get("transaction_type"))
+    print("ЦЕНА ПОКУПКИ:", result.get("real_price_byn"))
+    print("ПРОВЕРКА ЦЕНЫ:", result.get("price_status"))
+    print("СОСТОЯНИЕ:", result.get("condition_summary"))
+    print("НЕИСПРАВНОСТИ:", result.get("defects"))
+    print("ПЕРЕПРОДАЖА:", result.get("resale_price_byn"))
 
     if profit is not None:
-        print("Разница:", round(profit, 2), "BYN")
+        print("ПОТЕНЦИАЛЬНАЯ ПРИБЫЛЬ:", round(profit, 2), "BYN")
     else:
-        print("Разница: пока неизвестна")
+        print("ПОТЕНЦИАЛЬНАЯ ПРИБЫЛЬ: неизвестна")
 
-    print("Уверенность:", result.get("confidence"))
-    print("Причина:", result.get("reason"))
+    print("УВЕРЕННОСТЬ:", result.get("confidence"))
+    print("ПРИЧИНА:", result.get("reason"))
     print("ССЫЛКА:", get_ad_url(ad))
 
 
-# ================= ОСНОВНАЯ ПРОГРАММА =================
+# ============== ОДИН ЦИКЛ ==============
 
-def main():
-    print("KUFAЯ PROFIT — NANO GPT")
-    print("Поиск по всей Беларуси...")
-    print("ИСПОЛЬЗУЕМЫЙ API:", API_URL)
-    print("Максимальная цена:", MAX_PRICE, "BYN")
-    print("Сортировка: сначала новые")
-
+def scan_cycle(seen):
     ads = get_all_ads()
-    seen = load_seen()
 
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=MAX_AD_AGE_HOURS)
 
-    print("\nТОП-15 ОБЪЯВЛЕНИЙ:")
-
-    for ad in ads[:15]:
-        ad_id = str(ad.get("ad_id"))
-        status = "УЖЕ ПРОВЕРЕНО" if ad_id in seen else "НОВОЕ"
-
-        print(
-            get_date(ad),
-            "|",
-            status,
-            "|",
-            ad.get("subject")
-        )
-
-    recent_ads = []
+    fresh = []
 
     for ad in ads:
+        ad_id = str(ad.get("ad_id") or "")
+
+        if not ad_id or ad_id in seen:
+            continue
+
         date = get_datetime(ad)
 
-        if date and cutoff <= date <= now:
-            recent_ads.append(ad)
+        if date is None or not (cutoff <= date <= now):
+            continue
 
-    new_ads = [
-        ad for ad in recent_ads
-        if str(ad.get("ad_id")) not in seen
-    ]
+        price = get_price(ad)
 
-    print("\nОбъявлений за последние 48 часов:", len(recent_ads))
-    print("Новых непроверенных:", len(new_ads))
-
-    analyzed = 0
-    good_count = 0
-    prospective_count = 0
-    rejected_count = 0
-
-    for ad in new_ads:
-        if analyzed >= MAX_AI_PER_RUN:
-            break
-
-        title = ad.get("subject") or "Без названия"
-        ad_id = str(ad.get("ad_id"))
-
-        try:
-            card_price = float(ad.get("price_byn"))
-        except (TypeError, ValueError):
-            card_price = None
-
-        if card_price is not None and card_price > MAX_PRICE:
+        if price is not None and price > MAX_PRICE:
             seen.add(ad_id)
             continue
 
-        print("\n--------------------------------")
-        print("Объявление:", title)
-        print("Цена карточки:", card_price)
-        print("Дата:", get_date(ad))
+        fresh.append(ad)
+
+    print("\nНовых объявлений для проверки:", len(fresh))
+
+    analyzed = 0
+
+    for ad in fresh:
+        if analyzed >= MAX_AI_PER_CYCLE:
+            break
+
+        ad_id = str(ad.get("ad_id"))
+        print("\nПроверяем:", ad.get("subject"))
 
         description = get_description(ad)
 
         if not description:
-            print("Описание не получено. Повторим позже.")
+            print("Описание недоступно. Повторим позже.")
             continue
-
-        print("Описание получено.")
-        time.sleep(1)
 
         try:
             result = analyze_with_ai(ad, description)
+            category, profit = classify_ad(result)
 
         except Exception as error:
-            print("Ошибка NanoGPT:", error)
-            break
+            print("Ошибка анализа:", error)
+            continue
 
         analyzed += 1
         seen.add(ad_id)
 
-        category, profit = classify_ad(result)
-
         if category == "good":
-            good_count += 1
             label = "ВЫГОДНАЯ ПОКУПКА"
-
         elif category == "prospective":
-            prospective_count += 1
             label = "ПЕРСПЕКТИВНОЕ ОБЪЯВЛЕНИЕ"
-
         else:
-            rejected_count += 1
             label = "ОТСЕЯНО"
 
         print_result(ad, result, label, profit)
-        time.sleep(2)
+
+        save_seen(seen)
+
+    print("\nОбработано ИИ за цикл:", analyzed)
+    print("Выгодных за цикл:", sum(
+        1 for ad_id in seen
+    ) if False else "см. результаты выше")
+
+
+# ============== ЗАПУСК ==============
+
+def main():
+    if not API_KEY:
+        raise RuntimeError("Нет NANOGPT_API_KEY в GitHub Secrets")
+
+    print("KUFAЯ PROFIT — GLM-5.3")
+    print("Поиск смартфонов по всей Беларуси")
+    print("Бюджет:", MAX_PRICE, "BYN")
+    print("Минимальная прибыль:", MIN_PROFIT, "BYN")
+    print("Интервал проверки:", SCAN_INTERVAL, "секунд")
+    print("Продолжительность задания:", RUN_SECONDS, "секунд")
+
+    seen = load_seen()
+    started = time.monotonic()
+    cycle = 0
+
+    while time.monotonic() - started < RUN_SECONDS:
+        cycle += 1
+        cycle_started = time.monotonic()
+
+        print("\n\n========== ЦИКЛ", cycle, "==========")
+
+        try:
+            scan_cycle(seen)
+        except Exception as error:
+            print("Ошибка цикла:", error)
+
+        save_seen(seen)
+
+        elapsed = time.monotonic() - cycle_started
+        remaining = SCAN_INTERVAL - elapsed
+
+        if remaining > 0 and time.monotonic() - started < RUN_SECONDS:
+            print(
+                "Следующая проверка через",
+                round(remaining),
+                "сек."
+            )
+            time.sleep(remaining)
 
     save_seen(seen)
 
     print("\n================================")
-    print("ПРОВЕРКА ЗАВЕРШЕНА")
-    print("Обработано ИИ:", analyzed)
-    print("Выгодных:", good_count)
-    print("Перспективных:", prospective_count)
-    print("Отсеяно:", rejected_count)
+    print("ЗАДАНИЕ ЗАВЕРШЕНО")
+    print("Всего циклов:", cycle)
 
 
 if __name__ == "__main__":
